@@ -119,6 +119,8 @@
     let stream = null;
     let savedCount = 0;
     let pending = new Map();
+    let finishing=false, failedCount=0;
+    const MAX_PENDING=4;
 
     const params = new URLSearchParams(location.search);
 
@@ -128,7 +130,7 @@
     window.addEventListener('message', event => {
       const msg = event.data || {};
 
-      if (msg.type !== 'MTO_CAMERA_ACK') return;
+      if (event.source!==window.opener || msg.type !== 'MTO_CAMERA_ACK' || !pending.has(msg.shotId)) return;
 
       if (pending.has(msg.shotId)) {
         pending.delete(msg.shotId);
@@ -140,11 +142,14 @@
         document.getElementById('status').textContent =
           msg.message || '保存しました';
       } else {
+        failedCount++;
         document.getElementById('status').textContent =
           '保存失敗：' + (msg.message || '');
       }
 
       document.getElementById('pendingCount').textContent = pending.size;
+      document.getElementById('shutter').disabled=finishing||pending.size>=MAX_PENDING;
+      if(finishing&&!pending.size)finishCamera();
     });
 
     startCamera();
@@ -182,6 +187,8 @@
     }
 
     function capturePhoto() {
+      if(finishing||pending.size>=MAX_PENDING)return;
+      if(!window.opener){showError('MTOアプリとの接続がありません。');return;}
       const video = document.getElementById('video');
 
       if (!video.videoWidth || !video.videoHeight) return;
@@ -207,13 +214,15 @@
         canvas.toDataURL('image/jpeg', .88);
 
       const thumbDataUrl =
-        makeThumb(canvas, 420);
+        makeThumb(canvas, 300);
 
       const shotId =
         Date.now().toString(36) +
         Math.random().toString(36).slice(2);
 
       pending.set(shotId, true);
+      document.getElementById('shutter').disabled=pending.size>=MAX_PENDING;
+      canvas.width=canvas.height=1;
 
       document.getElementById('pendingCount').textContent =
         pending.size;
@@ -264,6 +273,8 @@
     }
 
     function finishCamera() {
+      if(pending.size){finishing=true;document.getElementById('shutter').disabled=true;document.getElementById('status').textContent='保存完了を確認しています。画面を閉じないでください。';return;}
+      if(failedCount&&!confirm(failedCount+'枚の保存に失敗しました。撮影を終了しますか？')){finishing=false;document.getElementById('shutter').disabled=false;return;}
       if (window.opener) {
         window.opener.postMessage({
           type:'MTO_CAMERA_CLOSED'
